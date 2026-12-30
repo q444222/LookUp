@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">Look Up</string>
+    <string name="xposed_description">iOS-style Look Up dictionary &amp; knowledge popup for Samsung One UI 9.0 text selection</string>
+    <string name="menu_lookup_default">Look Up</string>
+    <string name="title_app_controls">Per-App Controls</string>
+    <string name="title_history_favorites">History &amp; Favorites</string>
+    <string name="loading_lookup">Looking up…</string>
+    <string name="no_results_title">No Definition Found</string>
+    <string name="no_results_subtitle">Try searching the web or opening Samsung Dictionary.</string>
+    <string name="show_more">Show more</string>
+    <string name="show_less">Show less</string>
+    <string name="open_samsung_dict">Samsung Dictionary</string>
+    <string name="search_google">Google</string>
+    <string name="search_samsung_internet">Samsung Internet</string>
+    <string name="copy_definition">Copy</string>
+    <string name="share_definition">Share</string>
+</resources>

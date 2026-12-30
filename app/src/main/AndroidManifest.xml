@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
+
+    <application
+        android:allowBackup="true"
+        android:icon="@drawable/ic_lookup_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@drawable/ic_lookup_launcher"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.LookUp.OneUI"
+        android:usesCleartextTraffic="false">
+
+        <!-- LSPosed / Xposed Metadata -->
+        <meta-data
+            android:name="xposedmodule"
+            android:value="true" />
+        <meta-data
+            android:name="xposeddescription"
+            android:value="@string/xposed_description" />
+        <meta-data
+            android:name="xposedminversion"
+            android:value="82" />
+        <meta-data
+            android:name="xposedsharedprefs"
+            android:value="true" />
+        <meta-data
+            android:name="xposedscope"
+            android:resource="@array/xposed_scope" />
+
+        <!-- One UI 9.0 Settings & Companion App -->
+        <activity
+            android:name=".settings.SettingsActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.LookUp.OneUI">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".settings.AppScopeActivity"
+            android:exported="false"
+            android:label="@string/title_app_controls"
+            android:theme="@style/Theme.LookUp.OneUI" />
+
+        <activity
+            android:name=".settings.HistoryFavoritesActivity"
+            android:exported="false"
+            android:label="@string/title_history_favorites"
+            android:theme="@style/Theme.LookUp.OneUI" />
+
+        <!-- Floating iOS-style Look Up Popup Activity (also handles PROCESS_TEXT) -->
+        <activity
+            android:name=".ui.LookUpPopupActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:finishOnTaskLaunch="true"
+            android:label="@string/menu_lookup_default"
+            android:launchMode="singleTop"
+            android:taskAffinity=""
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:theme="@style/Theme.LookUp.Popup">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.samsung.lookup.ACTION_LOOKUP" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- Live Settings & Selection Rect Bridge Provider -->
+        <provider
+            android:name=".data.LookUpBridgeProvider"
+            android:authorities="com.samsung.lookup.bridge"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider" />
+
+    </application>
+
+</manifest>

@@ -1,0 +1,2 @@
+-keep class com.samsung.lookup.xposed.** { *; }
+-keep class com.diotek.** { *; }
