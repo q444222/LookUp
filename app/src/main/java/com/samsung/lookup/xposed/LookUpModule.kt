@@ -34,10 +34,11 @@ class LookUpModule : IXposedHookLoadPackage {
         private const val TAG = "LookUpLSPosed"
         private const val SYNTHETIC_ITEM_ID = 0x5A100C01
 
-        private val toolbarToView =
-            Collections.synchronizedMap(WeakHashMap<Any, WeakReference<View>>())
-        private val hookedListeners =
-            Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Any, Boolean>()))
+        private val ourItems: MutableMap<MenuItem, WeakReference<() -> Unit>> =
+            Collections.synchronizedMap(WeakHashMap<MenuItem, WeakReference<() -> Unit>>())
+
+        @Volatile
+        private var lastSyntheticTap: WeakReference<() -> Unit>? = null
 
         @Volatile
         private var cachedConfig: LookUpConfig = LookUpConfig()
@@ -46,7 +47,13 @@ class LookUpModule : IXposedHookLoadPackage {
         private var lastConfigFetchMs: Long = 0L
 
         @Volatile
-        private var suppressCopyToastUntilMs: Long = 0L
+        private var captureUntilMs: Long = 0L
+
+        @Volatile
+        private var onCaptured: ((String) -> Unit)? = null
+
+        @Volatile
+        private var bridgeUnavailableUntilMs: Long = 0L
     }
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
@@ -62,190 +69,346 @@ class LookUpModule : IXposedHookLoadPackage {
             return
         }
 
-        // Skip critical system processes to guarantee zero bootloops / SystemUI crashes
+        // Skip system_server ('android') and SystemUI (clipboard is intercepted before IPC)
         if (lpparam.packageName == "android" || lpparam.packageName == "com.android.systemui") {
             return
         }
 
         hookTextSelectionToolbar(lpparam)
-        hookCopyToastSuppression()
+        hookClipboardCapture()
     }
 
-    private fun hookCopyToastSuppression() {
+    /** While a capture is armed, read the copied text and cancel setPrimaryClip before it hits the clipboard. */
+    private fun hookClipboardCapture() {
         runCatching {
             XposedHelpers.findAndHookMethod(
-                android.widget.Toast::class.java,
-                "show",
+                ClipboardManager::class.java,
+                "setPrimaryClip",
+                android.content.ClipData::class.java,
                 object : XC_MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
-                        if (System.currentTimeMillis() < suppressCopyToastUntilMs) {
-                            param.result = null
-                        }
-                    }
-                }
-            )
-        }
-    }
-
-    private fun hookTextSelectionToolbar(lpparam: XC_LoadPackage.LoadPackageParam) {
-        val cl = lpparam.classLoader
-
-        // 1. Track FloatingActionMode -> originatingView & FloatingToolbar
-        runCatching {
-            val floatingToolbarClass = XposedHelpers.findClass(
-                "com.android.internal.widget.floatingtoolbar.FloatingToolbar",
-                cl
-            )
-            XposedHelpers.findAndHookConstructor(
-                "com.android.internal.view.FloatingActionMode",
-                cl,
-                Context::class.java,
-                ActionMode.Callback2::class.java,
-                View::class.java,
-                floatingToolbarClass,
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        val view = param.args[2] as? View ?: return
-                        val toolbar = param.args[3] ?: return
-                        toolbarToView[toolbar] = WeakReference(view)
-                    }
-                }
-            )
-        }.onFailure {
-            logDebug("FloatingActionMode ctor hook skipped in ${lpparam.packageName}: ${it.message}")
-        }
-
-        // 2. Hook FloatingToolbar.doShow() (verified in One UI 9.0 / Android 17 framework.jar)
-        runCatching {
-            val floatingToolbarClass = XposedHelpers.findClass(
-                "com.android.internal.widget.floatingtoolbar.FloatingToolbar",
-                cl
-            )
-
-            XposedHelpers.findAndHookMethod(
-                floatingToolbarClass,
-                "doShow",
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        handleToolbarBeforeShow(param.thisObject, lpparam.packageName)
-                    }
-                }
-            )
-
-            // 3. Hook static FloatingToolbar.getVisibleAndEnabledMenuItems(Menu) using Menu's mContext
-            XposedHelpers.findAndHookMethod(
-                floatingToolbarClass,
-                "getVisibleAndEnabledMenuItems",
-                Menu::class.java,
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        val menu = param.args[0] ?: return
-                        val context = runCatching {
-                            XposedHelpers.getObjectField(menu, "mContext") as? Context
-                        }.getOrNull() ?: return
-                        val config = getConfig(context)
-                        if (!config.enabled || config.disabledPackages.contains(lpparam.packageName)) {
+                        val callback = onCaptured ?: return
+                        if (android.os.SystemClock.elapsedRealtime() > captureUntilMs) {
+                            onCaptured = null
                             return
                         }
-                        @Suppress("UNCHECKED_CAST")
-                        val items = param.result as? MutableList<MenuItem> ?: return
-                        reorderMenuItems(items, config)
+                        val clip = param.args[0] as? android.content.ClipData ?: return
+                        if (clip.itemCount == 0) return
+                        val item = clip.getItemAt(0)
+                        val text = (item.text ?: item.htmlText)?.toString()?.trim()
+                        if (text.isNullOrEmpty()) return
+                        onCaptured = null
+                        param.result = null // never written: no toast, no clipboard history
+                        Handler(Looper.getMainLooper()).post { callback(text) }
                     }
                 }
             )
+        }.onFailure { XposedBridge.log("[$TAG] Clipboard hook failed: ${it.message}") }
+    }
 
-            // 4. Also hook LocalFloatingToolbarPopup.show(List, OnMenuItemClickListener, Rect)
-            //    so ordering holds even when One UI skips tidy() (SUPPORT_WRITING_TOOLKIT)
+    /**
+     * Wraps the app's ActionMode callback, so menu taps reach us however the toolbar is drawn.
+     * Telegram and its forks ship their own copy of FloatingActionMode.
+     */
+    private fun hookTextSelectionToolbar(lpparam: XC_LoadPackage.LoadPackageParam) {
+        for (name in arrayOf(
+            "com.android.internal.view.FloatingActionMode",
+            "org.telegram.ui.ActionBar.FloatingActionMode"
+        )) {
             runCatching {
-                val popupClass = XposedHelpers.findClass(
-                    "com.android.internal.widget.floatingtoolbar.LocalFloatingToolbarPopup",
-                    cl
+                XposedBridge.hookAllConstructors(
+                    XposedHelpers.findClass(name, lpparam.classLoader),
+                    object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            val view = param.args.firstOrNull { it is View } as? View ?: return
+                            for (i in param.args.indices) {
+                                val cb = param.args[i] as? ActionMode.Callback2 ?: continue
+                                param.args[i] = LookUpCallback(cb, view, lpparam.packageName)
+                            }
+                        }
+                    }
                 )
+                XposedBridge.log("[$TAG] hooked $name in ${lpparam.packageName}")
+            }
+        }
+
+        val floatingToolbarClass = runCatching {
+            XposedHelpers.findClass("com.android.internal.widget.floatingtoolbar.FloatingToolbar", lpparam.classLoader)
+        }.getOrNull()
+
+        if (floatingToolbarClass != null) {
+            runCatching {
                 XposedHelpers.findAndHookMethod(
-                    popupClass,
-                    "show",
-                    List::class.java,
+                    floatingToolbarClass,
+                    "setOnMenuItemClickListener",
                     MenuItem.OnMenuItemClickListener::class.java,
-                    Rect::class.java,
+                    object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            val inner = param.args[0] as? MenuItem.OnMenuItemClickListener ?: return
+                            param.args[0] = MenuItem.OnMenuItemClickListener { item ->
+                                val tap = ourItems[item]?.get()
+                                    ?: if (item.itemId == SYNTHETIC_ITEM_ID) lastSyntheticTap?.get() else null
+                                if (tap != null) {
+                                    tap()
+                                    true
+                                } else {
+                                    inner.onMenuItemClick(item)
+                                }
+                            }
+                        }
+                    }
+                )
+            }
+
+            // Enforce ordering & deduplicate right before display
+            runCatching {
+                XposedHelpers.findAndHookMethod(
+                    floatingToolbarClass,
+                    "doShow",
                     object : XC_MethodHook() {
                         override fun beforeHookedMethod(param: MethodHookParam) {
                             val context = runCatching {
                                 XposedHelpers.getObjectField(param.thisObject, "mContext") as? Context
                             }.getOrNull() ?: return
-                            val config = getConfig(context)
-                            if (!config.enabled || config.disabledPackages.contains(lpparam.packageName)) {
-                                return
+                            val menu = runCatching {
+                                XposedHelpers.getObjectField(param.thisObject, "mMenu") as? Menu
+                            }.getOrNull() ?: return
+                            val tap = lastSyntheticTap?.get() ?: {
+                                val container = runCatching {
+                                    XposedHelpers.getObjectField(param.thisObject, "mContainerView") as? View
+                                }.getOrNull()
+                                val focused = container?.rootView?.findFocus()
+                                val contentRect = runCatching {
+                                    XposedHelpers.getObjectField(param.thisObject, "mContentRect") as? Rect
+                                }.getOrNull()
+                                val direct = extractSelectionWithoutClipboard(focused)
+                                if (!direct.isNullOrEmpty()) {
+                                    startPopupActivity(context, direct, contentRect)
+                                } else {
+                                    val copyItem = findCopyMenuItem(context, menu)
+                                    val listener = runCatching {
+                                        XposedHelpers.getObjectField(param.thisObject, "mMenuItemClickListener")
+                                            as? MenuItem.OnMenuItemClickListener
+                                    }.getOrNull()
+                                    captureViaCopy(context, focused, copyItem, contentRect) { item ->
+                                        if (listener == null || !listener.onMenuItemClick(item)) {
+                                            menu.performIdentifierAction(item.itemId, 0)
+                                        }
+                                    }
+                                }
                             }
+                            inject(menu, context, lpparam.packageName, tap)
+                        }
+                    }
+                )
+            }
+
+            runCatching {
+                XposedHelpers.findAndHookMethod(
+                    floatingToolbarClass,
+                    "getVisibleAndEnabledMenuItems",
+                    Menu::class.java,
+                    object : XC_MethodHook() {
+                        override fun afterHookedMethod(param: MethodHookParam) {
+                            val menu = param.args[0] ?: return
+                            val context = runCatching {
+                                XposedHelpers.getObjectField(menu, "mContext") as? Context
+                            }.getOrNull() ?: return
                             @Suppress("UNCHECKED_CAST")
-                            val items = param.args[0] as? MutableList<MenuItem> ?: return
+                            val items = param.result as? MutableList<MenuItem> ?: return
+                            val config = getConfig(context)
+                            deduplicateLookUpItems(items, config)
                             reorderMenuItems(items, config)
                         }
                     }
                 )
             }
-        }.onFailure {
-            logDebug("FloatingToolbar hook failed in ${lpparam.packageName}: ${it.message}")
+        }
+
+        // Enforce ordering, deduplication & click interception in LocalFloatingToolbarPopup.show(...)
+        runCatching {
+            val popupClass = XposedHelpers.findClass(
+                "com.android.internal.widget.floatingtoolbar.LocalFloatingToolbarPopup",
+                lpparam.classLoader
+            )
+            XposedHelpers.findAndHookMethod(
+                popupClass,
+                "show",
+                List::class.java,
+                MenuItem.OnMenuItemClickListener::class.java,
+                Rect::class.java,
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        val context = runCatching {
+                            XposedHelpers.getObjectField(param.thisObject, "mContext") as? Context
+                        }.getOrNull() ?: return
+                        val config = getConfig(context)
+                        if (!config.enabled || config.disabledPackages.contains(lpparam.packageName)) return
+                        @Suppress("UNCHECKED_CAST")
+                        val items = param.args[0] as? MutableList<MenuItem> ?: return
+                        deduplicateLookUpItems(items, config)
+                        reorderMenuItems(items, config)
+
+                        val inner = param.args[1] as? MenuItem.OnMenuItemClickListener ?: return
+                        param.args[1] = MenuItem.OnMenuItemClickListener { item ->
+                            val tap = ourItems[item]?.get()
+                                ?: if (item.itemId == SYNTHETIC_ITEM_ID) lastSyntheticTap?.get() else null
+                            if (tap != null) {
+                                tap()
+                                true
+                            } else {
+                                inner.onMenuItemClick(item)
+                            }
+                        }
+                    }
+                }
+            )
         }
     }
 
-    private fun handleToolbarBeforeShow(toolbar: Any, packageName: String) {
-        val context = XposedHelpers.getObjectField(toolbar, "mContext") as? Context ?: return
-        val menu = XposedHelpers.getObjectField(toolbar, "mMenu") as? Menu ?: return
-        val contentRect = XposedHelpers.getObjectField(toolbar, "mContentRect") as? Rect
-        val listener = XposedHelpers.getObjectField(toolbar, "mMenuItemClickListener")
-                as? MenuItem.OnMenuItemClickListener
+    private inner class LookUpCallback(
+        private val original: ActionMode.Callback2,
+        private val view: View,
+        private val packageName: String
+    ) : ActionMode.Callback2() {
+        private val rect = Rect()
+        private var tap: (() -> Unit)? = null
 
-        val config = getConfig(context)
-        val existingProcessTextItem = findExistingLookUpItem(menu)
+        override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean =
+            original.onCreateActionMode(mode, menu)
 
-        if (!config.enabled || config.disabledPackages.contains(packageName)) {
-            existingProcessTextItem?.isVisible = false
-            menu.findItem(SYNTHETIC_ITEM_ID)?.isVisible = false
-            return
-        }
-
-        // Only inject into selection-like toolbars (containing Copy, Select all, Share, or PROCESS_TEXT)
-        if (!isSelectionMenu(menu)) return
-
-        val targetItem: MenuItem = existingProcessTextItem ?: (
-            menu.findItem(SYNTHETIC_ITEM_ID)
-                ?: menu.add(Menu.NONE, SYNTHETIC_ITEM_ID, Menu.NONE, config.menuLabel)
-        )
-
-        targetItem.title = config.menuLabel
-        targetItem.isVisible = true
-        targetItem.isEnabled = true
-
-        loadModuleIcon(context, config.menuIcon)?.let { icon ->
-            targetItem.icon = icon
-        }
-
-        when (config.menuPosition) {
-            "primary_start", "primary_end" ->
-                targetItem.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS or MenuItem.SHOW_AS_ACTION_WITH_TEXT)
-            "overflow" ->
-                targetItem.setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-            else ->
-                targetItem.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM or MenuItem.SHOW_AS_ACTION_WITH_TEXT)
-        }
-
-        // Wrap click listener so we capture selection rect & handle synthetic fallback
-        if (listener != null && !hookedListeners.contains(listener)) {
-            val wrapped = MenuItem.OnMenuItemClickListener { item ->
-                if (contentRect != null) {
-                    reportSelectionRect(context, contentRect)
-                }
-                if (item.itemId == SYNTHETIC_ITEM_ID) {
-                    val view = toolbarToView[toolbar]?.get()
-                    launchSyntheticLookUp(context, view, menu, listener, contentRect)
-                    true
-                } else {
-                    listener.onMenuItemClick(item)
-                }
+        override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
+            val changed = original.onPrepareActionMode(mode, menu)
+            val handler = tap ?: { lookUp(mode) }.also { tap = it }
+            lastSyntheticTap = WeakReference(handler)
+            val added = runCatching { inject(menu, view.context, packageName, handler) }.getOrElse {
+                XposedBridge.log("[$TAG] inject failed in $packageName: $it")
+                false
             }
-            hookedListeners.add(wrapped)
-            XposedHelpers.setObjectField(toolbar, "mMenuItemClickListener", wrapped)
+            return added || changed
         }
+
+        override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+            val tapFn = ourItems[item]?.get()
+                ?: if (item.itemId == SYNTHETIC_ITEM_ID) (tap ?: lastSyntheticTap?.get()) else null
+            if (tapFn != null) {
+                tapFn()
+                return true
+            }
+            return original.onActionItemClicked(mode, item)
+        }
+
+        private fun lookUp(mode: ActionMode) {
+            XposedBridge.log("[$TAG] tapped in $packageName on ${view.javaClass.name}")
+            runCatching {
+                val context = view.context
+                // Text fields: rect is unreliable with the keyboard up, so use the default position
+                val editing = view is android.widget.EditText || view.onCheckIsTextEditor()
+                val screenH = context.resources.displayMetrics.heightPixels
+                val bounds = if (editing || rect.isEmpty || rect.top < 0 || rect.bottom > screenH) null else Rect(rect)
+                val direct = extractSelectionWithoutClipboard(view)
+                if (!direct.isNullOrEmpty()) {
+                    startPopupActivity(context, direct, bounds)
+                } else {
+                    val copyItem = findCopyMenuItem(context, mode.menu)
+                    captureViaCopy(context, view, copyItem, bounds) { item ->
+                        if (!original.onActionItemClicked(mode, item)) {
+                            mode.menu.performIdentifierAction(item.itemId, 0)
+                        }
+                    }
+                }
+            }.onFailure { XposedBridge.log("[$TAG] lookup failed in $packageName: $it") }
+        }
+
+        override fun onDestroyActionMode(mode: ActionMode) = original.onDestroyActionMode(mode)
+
+        override fun onGetContentRect(mode: ActionMode, v: View?, outRect: Rect) {
+            original.onGetContentRect(mode, v, outRect)
+            val origin = IntArray(2)
+            view.getLocationOnScreen(origin)
+            rect.set(outRect)
+            rect.offset(origin[0], origin[1])
+        }
+    }
+
+    private fun inject(menu: Menu, context: Context, packageName: String, tap: () -> Unit): Boolean {
+        val config = getConfig(context)
+        val enabled = config.enabled && !config.disabledPackages.contains(packageName)
+        if (enabled && !isSelectionMenu(menu)) return false
+
+        val nativeItem = findExistingLookUpItem(menu, config)
+        if (!enabled) {
+            var hidden = false
+            if (nativeItem != null && nativeItem.isVisible) {
+                nativeItem.isVisible = false
+                hidden = true
+            }
+            menu.findItem(SYNTHETIC_ITEM_ID)?.let {
+                if (it.isVisible) hidden = true
+                it.isVisible = false
+            }
+            return hidden
+        }
+
+        // Preserve Android's native ACTION_PROCESS_TEXT item when present (works without clipboard in EditText/text fields)
+        if (nativeItem != null && nativeItem.intent?.action == Intent.ACTION_PROCESS_TEXT) {
+            menu.findItem(SYNTHETIC_ITEM_ID)?.isVisible = false
+            nativeItem.title = config.menuLabel
+            nativeItem.isVisible = true
+            nativeItem.isEnabled = true
+            loadModuleIcon(context, config.menuIcon)?.let { nativeItem.icon = it }
+            nativeItem.setShowAsAction(
+                when (config.menuPosition) {
+                    "primary_start", "primary_end" -> MenuItem.SHOW_AS_ACTION_ALWAYS or MenuItem.SHOW_AS_ACTION_WITH_TEXT
+                    "overflow" -> MenuItem.SHOW_AS_ACTION_NEVER
+                    else -> MenuItem.SHOW_AS_ACTION_IF_ROOM or MenuItem.SHOW_AS_ACTION_WITH_TEXT
+                }
+            )
+            return true
+        }
+
+        val present = menu.findItem(SYNTHETIC_ITEM_ID)
+        val item = present ?: menu.add(Menu.NONE, SYNTHETIC_ITEM_ID, Menu.NONE, config.menuLabel)
+        ourItems[item] = WeakReference(tap)
+        lastSyntheticTap = WeakReference(tap)
+        item.setOnMenuItemClickListener {
+            tap()
+            true
+        }
+        item.title = config.menuLabel
+        item.isVisible = true
+        item.isEnabled = true
+        loadModuleIcon(context, config.menuIcon)?.let { item.icon = it }
+        item.setShowAsAction(
+            when (config.menuPosition) {
+                "primary_start", "primary_end" -> MenuItem.SHOW_AS_ACTION_ALWAYS or MenuItem.SHOW_AS_ACTION_WITH_TEXT
+                "overflow" -> MenuItem.SHOW_AS_ACTION_NEVER
+                else -> MenuItem.SHOW_AS_ACTION_IF_ROOM or MenuItem.SHOW_AS_ACTION_WITH_TEXT
+            }
+        )
+        if (present == null) XposedBridge.log("[$TAG] button added in $packageName")
+        return present == null
+    }
+
+    private fun deduplicateLookUpItems(items: MutableList<MenuItem>, config: LookUpConfig) {
+        val nativeItem = items.firstOrNull {
+            it.itemId != SYNTHETIC_ITEM_ID && (
+                it.intent?.component?.packageName == MODULE_PKG ||
+                    it.title?.toString()?.trim().equals("Look Up", ignoreCase = true) ||
+                    it.title?.toString()?.trim().equals(config.menuLabel, ignoreCase = true)
+                )
+        } ?: return
+
+        // Native PROCESS_TEXT item exists: remove any synthetic duplicate and style the native one
+        items.removeAll { it.itemId == SYNTHETIC_ITEM_ID }
+        nativeItem.title = config.menuLabel
+        nativeItem.setShowAsAction(
+            when (config.menuPosition) {
+                "primary_start", "primary_end" -> MenuItem.SHOW_AS_ACTION_ALWAYS or MenuItem.SHOW_AS_ACTION_WITH_TEXT
+                "overflow" -> MenuItem.SHOW_AS_ACTION_NEVER
+                else -> MenuItem.SHOW_AS_ACTION_IF_ROOM or MenuItem.SHOW_AS_ACTION_WITH_TEXT
+            }
+        )
     }
 
     private fun reorderMenuItems(items: MutableList<MenuItem>, config: LookUpConfig) {
@@ -271,22 +434,28 @@ class LookUpModule : IXposedHookLoadPackage {
         for (i in 0 until menu.size()) {
             val item = menu.getItem(i)
             val id = item.itemId
-            if (id == android.R.id.copy || id == android.R.id.selectAll || id == android.R.id.cut) {
+            if (id == android.R.id.copy || id == android.R.id.cut) {
                 return true
             }
             val title = item.title?.toString()?.trim()?.lowercase() ?: ""
-            if (title == "copy" || title == "select all") return true
+            if (title == "copy" || title == "cut") return true
             val intentAction = item.intent?.action
             if (intentAction == Intent.ACTION_PROCESS_TEXT) return true
         }
         return false
     }
 
-    private fun findExistingLookUpItem(menu: Menu): MenuItem? {
+    private fun findExistingLookUpItem(menu: Menu, config: LookUpConfig): MenuItem? {
         for (i in 0 until menu.size()) {
             val item = menu.getItem(i)
             val pkg = item.intent?.component?.packageName
             if (pkg == MODULE_PKG) return item
+            val title = item.title?.toString()?.trim()
+            if (title.equals("Look Up", ignoreCase = true) ||
+                title.equals(config.menuLabel, ignoreCase = true)
+            ) {
+                if (item.itemId != SYNTHETIC_ITEM_ID) return item
+            }
         }
         return null
     }
@@ -308,6 +477,12 @@ class LookUpModule : IXposedHookLoadPackage {
             ) {
                 return item
             }
+        }
+        // Browsers often use their own IDs, e.g. select_action_menu_copy
+        for (i in 0 until menu.size()) {
+            val item = menu.getItem(i)
+            val name = runCatching { context.resources.getResourceEntryName(item.itemId) }.getOrNull()
+            if (name != null && name.endsWith("copy", ignoreCase = true)) return item
         }
         return null
     }
@@ -347,56 +522,35 @@ class LookUpModule : IXposedHookLoadPackage {
         return null
     }
 
-    private fun launchSyntheticLookUp(
+    private fun captureViaCopy(
         context: Context,
         view: View?,
-        menu: Menu,
-        originalListener: MenuItem.OnMenuItemClickListener,
-        rect: Rect?
+        copyItem: MenuItem?,
+        rect: Rect?,
+        triggerCopy: (MenuItem) -> Unit
     ) {
-        // 1-3. Direct TextView / ViewGroup hierarchy / AccessibilityNodeInfo / reflection (no clipboard)
-        val directText = extractSelectionWithoutClipboard(view)
-        if (!directText.isNullOrEmpty()) {
-            startPopupActivity(context, directText, rect)
-            return
-        }
-
-        // 4. Last-resort fallback ONLY when user explicitly tapped Look Up:
-        //    Save existing clipboard, suppress copy toast, trigger Copy, read text, and restore clipboard.
-        val copyItem = findCopyMenuItem(context, menu)
+        captureUntilMs = android.os.SystemClock.elapsedRealtime() + 1500L
+        onCaptured = { text -> startPopupActivity(context, text, rect) }
         if (copyItem != null) {
-            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            val savedClip = runCatching { cm?.primaryClip }.getOrNull()
-            val savedText = savedClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text
-
-            suppressCopyToastUntilMs = System.currentTimeMillis() + 650L
-            originalListener.onMenuItemClick(copyItem)
-            val handler = Handler(Looper.getMainLooper())
-            fun finishWithClipboardRestore(attemptsLeft: Int) {
-                val currentClip = runCatching { cm?.primaryClip }.getOrNull()
-                val clipText = currentClip?.takeIf { it.itemCount > 0 }
-                    ?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
-                if (!clipText.isNullOrEmpty() && clipText != savedText?.toString()?.trim()) {
-                    runCatching {
-                        if (savedClip != null) {
-                            cm?.setPrimaryClip(savedClip)
-                        } else {
-                            cm?.clearPrimaryClip()
-                        }
-                    }
-                    startPopupActivity(context, clipText, rect)
-                } else if (attemptsLeft > 0) {
-                    handler.postDelayed({ finishWithClipboardRestore(attemptsLeft - 1) }, 90L)
-                } else if (!clipText.isNullOrEmpty()) {
-                    startPopupActivity(context, clipText, rect)
-                } else {
-                    XposedBridge.log("[$TAG] Unable to extract selection in ${context.packageName}")
-                }
-            }
-            handler.postDelayed({ finishWithClipboardRestore(2) }, 75L)
+            triggerCopy(copyItem)
         } else {
-            XposedBridge.log("[$TAG] No Copy item or TextView selection found in ${context.packageName}")
+            // No recognisable Copy item: ask the focused view to copy, as a keyboard would
+            val now = android.os.SystemClock.uptimeMillis()
+            for (action in intArrayOf(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP)) {
+                view?.dispatchKeyEvent(
+                    android.view.KeyEvent(
+                        now, now, action, android.view.KeyEvent.KEYCODE_C, 0,
+                        android.view.KeyEvent.META_CTRL_ON or android.view.KeyEvent.META_CTRL_LEFT_ON
+                    )
+                )
+            }
         }
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (onCaptured != null && android.os.SystemClock.elapsedRealtime() >= captureUntilMs) {
+                onCaptured = null
+                XposedBridge.log("[$TAG] Capture failed in ${context.packageName}, copyItem=${copyItem?.title}")
+            }
+        }, 1600L)
     }
 
     private fun startPopupActivity(context: Context, text: String, rect: Rect?) {
@@ -415,40 +569,27 @@ class LookUpModule : IXposedHookLoadPackage {
         }
     }
 
-    private fun reportSelectionRect(context: Context, rect: Rect) {
-        runCatching {
-            val b = Bundle().apply {
-                putInt("left", rect.left)
-                putInt("top", rect.top)
-                putInt("right", rect.right)
-                putInt("bottom", rect.bottom)
-            }
-            context.contentResolver.call(
-                LookUpBridgeProvider.AUTHORITY_URI,
-                LookUpBridgeProvider.METHOD_REPORT_RECT,
-                null,
-                b
-            )
-        }
-    }
-
     private fun getConfig(context: Context): LookUpConfig {
         val now = System.currentTimeMillis()
         if (now - lastConfigFetchMs < 2000L) return cachedConfig
 
-        val fromProvider = runCatching {
-            context.contentResolver.call(
-                LookUpBridgeProvider.AUTHORITY_URI,
-                LookUpBridgeProvider.METHOD_GET_CONFIG,
-                null,
-                null
-            )?.let { LookUpConfig.fromBundle(it) }
-        }.getOrNull()
+        if (now >= bridgeUnavailableUntilMs) {
+            val fromProvider = runCatching {
+                context.contentResolver.call(
+                    LookUpBridgeProvider.AUTHORITY_URI,
+                    LookUpBridgeProvider.METHOD_GET_CONFIG,
+                    null,
+                    null
+                )?.let { LookUpConfig.fromBundle(it) }
+            }.onFailure {
+                bridgeUnavailableUntilMs = now + 60_000L
+            }.getOrNull()
 
-        if (fromProvider != null) {
-            cachedConfig = fromProvider
-            lastConfigFetchMs = now
-            return fromProvider
+            if (fromProvider != null) {
+                cachedConfig = fromProvider
+                lastConfigFetchMs = now
+                return fromProvider
+            }
         }
 
         val xPrefs = runCatching {
@@ -479,11 +620,5 @@ class LookUpModule : IXposedHookLoadPackage {
             }
             modCtx.getDrawable(resId)
         }.getOrNull()
-    }
-
-    private fun logDebug(msg: String) {
-        if (cachedConfig.debugLogging) {
-            XposedBridge.log("[$TAG] $msg")
-        }
     }
 }

@@ -6,7 +6,7 @@
     <string name="title_history_favorites">History &amp; Favorites</string>
     <string name="loading_lookup">Looking up…</string>
     <string name="no_results_title">No Definition Found</string>
-    <string name="no_results_subtitle">Try searching the web or opening Samsung Dictionary.</string>
+    <string name="no_results_subtitle">Try searching the web or checking spelling suggestions.</string>
     <string name="show_more">Show more</string>
     <string name="show_less">Show less</string>
     <string name="open_samsung_dict">Samsung Dictionary</string>

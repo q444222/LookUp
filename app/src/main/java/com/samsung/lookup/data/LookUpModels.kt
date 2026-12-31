@@ -38,7 +38,8 @@ data class LookUpResult(
     val relatedWords: List<String> = emptyList(),
     val wikiSummary: WikiSummary? = null,
     val translation: TranslationResult? = null,
-    val rawSamsungText: String? = null
+    val rawSamsungText: String? = null,
+    val suggestions: List<String> = emptyList()
 ) {
     val hasDictionaryContent: Boolean
         get() = meanings.isNotEmpty() || !rawSamsungText.isNullOrBlank()

@@ -1,272 +1,100 @@
-
 <p align="center">
-  <img src="docs/images/banner.jpg" alt="Look Up" width="100%" />
+  <img src="docs/images/banner.jpg" alt="Look Up for Samsung One UI 9.0" width="100%" />
 </p>
 
-<h1 align="center">📖 Look Up</h1>
+<h1 align="center">Look Up — iOS-style Dictionary for Samsung One UI 9.0</h1>
 
 <p align="center">
-  <b>iOS-inspired dictionary lookup for Samsung One UI</b>
-</p>
-
-<p align="center">
-  <img src="https://img.shields.io/badge/Version-1.0.5-blue?style=for-the-badge" />
-  <img src="https://img.shields.io/badge/Android-17-3DDC84?style=for-the-badge&logo=android&logoColor=white" />
-  <img src="https://img.shields.io/badge/One_UI-9.0-387AFF?style=for-the-badge" />
-</p>
-
-<p align="center">
+  <img src="https://img.shields.io/badge/Android-17%20(API%2037)-3DDC84?style=for-the-badge&logo=android&logoColor=white" />
+  <img src="https://img.shields.io/badge/One%20UI-9.0-387AFF?style=for-the-badge&logo=samsung&logoColor=white" />
   <img src="https://img.shields.io/badge/LSPosed-Module-7C4DFF?style=for-the-badge" />
-  <img src="https://img.shields.io/badge/KernelSU-Root-orange?style=for-the-badge" />
-  <img src="https://img.shields.io/badge/WordNet-3.0-00BFA5?style=for-the-badge" />
+  <img src="https://img.shields.io/badge/Offline%20DB-WordNet%203.0-00BFA5?style=for-the-badge" />
+  <img src="https://img.shields.io/badge/Version-1.0.5-blue?style=for-the-badge" />
 </p>
+
+A standalone **LSPosed** module that brings Apple iPhone's **Look Up** text-selection experience to **Samsung Galaxy** devices running **One UI 9.0 (Android 17)**—featuring a built-in offline English dictionary, live online definitions & Wikipedia cards, audio + TTS pronunciation, and a native One UI 9.0 settings app.
+
+---
+
+## Preview
 
 <p align="center">
-  <a href="https://github.com/q444222/LookUp/releases/latest">
-    <img src="https://img.shields.io/badge/Download-Latest_Release-2EA043?style=for-the-badge&logo=github&logoColor=white" />
-  </a>
-</p>
-
-<p align="center">
-  <a href="#-overview">Overview</a> •
-  <a href="#-preview">Preview</a> •
-  <a href="#-features">Features</a> •
-  <a href="#-installation">Installation</a> •
-  <a href="#-configuration">Configuration</a> •
-  <a href="#-build-from-source">Build</a>
+  <img src="docs/images/lookup-preview-oneui.jpg" alt="Look Up Popup & One UI 9.0 Settings" width="360" />
 </p>
 
 ---
 
-## ✨ Overview
+## Features
 
-**Look Up** is a standalone LSPosed module that brings an iPhone-inspired dictionary experience to Samsung Galaxy devices.
-
-Highlight a word, tap **Look Up**, and instantly explore its definition through a customizable floating popup without leaving your current application.
-
-Featuring a built-in offline dictionary, optional online sources and extensive appearance customization.
-
----
-
-## 📸 Preview
-
-<p align="center">
-  <img src="docs/images/lookup-preview-oneui.jpg" alt="Look Up popup and One UI settings" width="380" />
-</p>
-
----
-
-## 🚀 Features
-
-### 📚 Hybrid Dictionary
-
-- Built-in Princeton WordNet 3.0 English dictionary.
-- Offline word stemming and irregular word support.
-- Persistent definition caching.
-- Optional online dictionary lookup.
-- Wikipedia information.
-- Synonyms, antonyms and example sentences.
-- Word pronunciation.
-- Optional Samsung Dictionary integration.
-
-### 🎨 Customizable Popup
-
-- iOS and Samsung One UI visual styles.
-- Background blur.
-- Custom accent colours.
-- Adjustable opacity and corner radius.
-- Adjustable popup dimensions.
-- Adaptive popup positioning.
-- Swipe-down and tap-outside dismissal.
-- Dark and light mode.
-
-### ⚡ Text Selection
-
-- Native Look Up option in the selection toolbar.
-- Customizable toolbar placement.
-- Collapsed toolbar and overflow menu options.
-- Support for compatible applications.
-
-### ⭐ Additional Features
-
-- Search history.
-- Favourite words.
-- Pronunciation playback.
-- Retry failed online requests.
-
-### 🔒 Privacy & Clipboard
-
-- No automatic clipboard copying when highlighting text.
-- Optional online lookup.
-- Lookup begins when explicitly selected.
-- Independent offline dictionary.
+- **System-Wide Text Selection Integration**
+  - Injects **Look Up** directly into Android/One UI's floating text selection toolbar (`FloatingActionMode` + `FloatingToolbar` + `LocalFloatingToolbarPopup`) and registers `ACTION_PROCESS_TEXT`.
+  - Choose exact placement: **Collapsed Bar (Start)**, **Collapsed Bar (End)**, **Expanded Overflow (⋮)**, or **System Auto**.
+  - Works in Chrome, Samsung Internet, Samsung Notes, WhatsApp, Telegram, Reddit, Messages, PDF/e-book readers, and more.
+- **Hybrid Offline + Online Dictionary**
+  - **Offline (Zero Internet Required)**: Built-in **Princeton WordNet 3.0** SQLite database (`206,992` entries, irregular exception table, morphological stemming) + persistent SQLite cache of previous lookups.
+  - **Online (Optional Toggle)**: Live Dictionary API (phonetics, examples, synonyms, antonyms, word origin), Wikipedia / Siri Knowledge summaries, and automatic translation.
+- **Privacy & Clipboard Safety**
+  - Never copies text on highlight; lookup only runs when you explicitly tap **Look Up**.
+  - Extracts text via `PROCESS_TEXT`, `TextView`, `ViewGroup` traversal, `AccessibilityNodeInfo`, and reflection—and preserves/restores your clipboard if a custom view ever requires a fallback copy.
+- **iOS & One UI 9.0 Popup Design**
+  - Real-time background blur (`Window.setBackgroundBlurRadius`), adaptive positioning near the selected word, swipe-down & tap-outside dismissal, and landscape support.
+  - Switch between **Samsung One UI 9.0** and **Apple iOS Look Up** visual styles, **Preserve System Font**, custom accent colors, opacity, corner radius, width/height, and animations.
+  - Audio pronunciation with automatic offline `TextToSpeech` fallback, **Retry** button, **Search History**, **Favorites**, and quick search in Google or Samsung Internet.
 
 ---
 
-## 📱 Compatibility
+## Verified One UI 9.0 Hook Architecture
 
-| Component | Target |
-|:---|:---|
-| Device | Samsung Galaxy S24 Ultra |
-| Android | 17 |
-| One UI | 9.0 |
-| Firmware | S928BXXS6EZL1 |
-| Framework | LSPosed |
-| Root | KernelSU |
-| Module version | 1.0.5 |
+| Component | Target | Purpose |
+| :--- | :--- | :--- |
+| `FloatingActionMode` | Constructor `(Context, Callback2, View, FloatingToolbar)` | Tracks originating `View` per toolbar |
+| `FloatingToolbar` | `doShow()` & `getVisibleAndEnabledMenuItems(Menu)` | Injects **Look Up** item, wraps click listener, captures `mContentRect` |
+| `LocalFloatingToolbarPopup` | `show(List, OnMenuItemClickListener, Rect)` | Enforces collapsed/overflow ordering on One UI 9.0 |
+| `Toast` | `show()` | Suppresses `"Copied"` toast during rare fallback copy |
+| `LookUpBridgeProvider` | `content://com.samsung.lookup.bridge` | Syncs live settings & selection coordinates without reboot |
 
-> [!NOTE]
-> Compatibility with other devices and firmware versions may vary.
+> **Safety**: `android` (System Framework) and `com.android.systemui` are explicitly skipped—zero bootloop or SystemUI crash risk, and no `/system` partition files are modified.
 
 ---
 
-## 📲 Installation
+## Recommended LSPosed Scope
 
-1. Download the latest APK from [Releases](https://github.com/q444222/LookUp/releases).
-2. Install the APK.
-3. Open LSPosed Manager.
-4. Enable the **Look Up** module.
-5. Include the apps you want in the module scope.
-6. Force-stop and reopen the selected applications.
-7. Highlight a word and tap **Look Up**.
+Enable **Look Up** in **LSPosed Manager** and select:
+- `com.samsung.lookup` *(module self-hook for active status)*
+- `com.android.chrome`
+- `com.sec.android.app.sbrowser`
+- `com.samsung.android.app.notes`
+- `com.reddit.frontpage`
+- `com.whatsapp`
+- `org.telegram.messenger` / `tw.nekomimi.nekogram`
+- `com.google.android.apps.messaging` / `com.samsung.android.messaging`
+- `com.adobe.reader` / `com.amazon.kindle`
 
----
-
-## ⚙️ Configuration
-
-Open the Look Up settings app to customize your experience.
-
-<details>
-<summary><b>🎨 Popup Appearance</b></summary>
-
-- Select iOS or One UI style.
-- Adjust popup size and position.
-- Customize accent colour and opacity.
-- Configure blur and corner radius.
-
-</details>
-
-<details>
-<summary><b>📚 Dictionary Preferences</b></summary>
-
-- Enable or disable online lookup.
-- Configure pronunciation.
-- Access search history and favourites.
-- Use the built-in offline dictionary without Samsung Dictionary.
-
-</details>
-
-<details>
-<summary><b>⚡ Toolbar Placement</b></summary>
-
-- System Auto
-- Collapsed Bar — Start
-- Collapsed Bar — End
-- Expanded Overflow Menu
-
-</details>
+> **Do NOT enable** `android` or `com.android.systemui`.
 
 ---
 
-## 📖 Dictionary Sources
-
-| Source | Internet Required |
-|:---|:---:|
-| Princeton WordNet 3.0 | ❌ No |
-| Cached definitions | ❌ No |
-| Online dictionary API | ✅ Yes |
-| Wikipedia | ✅ Yes |
-| Samsung Dictionary | Optional integration |
-
----
-
-## 🎯 LSPosed Scope
-
-Enable the module in LSPosed and include the apps you want to use Look Up in the module scope.
-
----
-
-## 🛠️ Build from Source
-
-Clone the repository:
+## Build From Source
 
 ```bash
-git clone https://github.com/q444222/LookUp.git
-cd LookUp
-```
-
-Build the debug APK:
-
-```bash
+git clone https://github.com/<your-username>/<your-repo>.git
+cd <your-repo>
 gradle assembleDebug
 ```
 
-Generated APK location:
-
-```text
-app/build/outputs/apk/debug/
-```
+Output APK: `app/build/outputs/apk/debug/app-debug.apk`
 
 ---
 
-## 🧩 Troubleshooting
+## Troubleshooting
 
-<details>
-<summary><b>Look Up does not appear</b></summary>
-
-Check the application's LSPosed scope, then force-stop and reopen the application.
-
-</details>
-
-<details>
-<summary><b>Toolbar position does not update</b></summary>
-
-Restart the affected application after changing the placement settings.
-
-</details>
-
-<details>
-<summary><b>No offline definition</b></summary>
-
-WordNet may not contain every word, phrase, proper noun or specialized term.
-
-Enable online lookup for additional results.
-
-</details>
+- **"Module Inactive" in Settings**: Enable **Look Up** in LSPosed Manager, check `com.samsung.lookup` in its scope, then force-close and reopen **Look Up**.
+- **Menu Position didn't update in an app**: Force-stop the target app once after changing **Menu Position** or LSPosed scope (no reboot needed).
+- **No background blur**: Check One UI **Settings → Accessibility → Vision enhancements** and ensure *Reduce transparency and blur* is turned off.
 
 ---
 
-## 📜 Credits & Attribution
+## License & Attribution
 
-- [Princeton WordNet 3.0](https://wordnet.princeton.edu/) — Offline lexical database.
-- [LSPosed](https://github.com/LSPosed/LSPosed) — Module framework.
-- [KernelSU](https://github.com/tiann/KernelSU) — Root environment.
-
-WordNet is copyright © Princeton University and is distributed under its respective license.
-
----
-
-## ⚠️ Disclaimer
-
-Look Up is an independent, unofficial customization project. It is not affiliated with, endorsed by, or sponsored by Samsung or Apple.
-
-Compatibility may vary across applications and firmware versions.
-
----
-
-## ⭐ Support
-
-If you find this module useful, consider giving the repository a star.
-
-<p align="center">
-  <b>Made for the Samsung customization community.</b>
-</p>
-
-<p align="center">
-  <a href="https://github.com/q444222/LookUp/stargazers">
-    <img src="https://img.shields.io/github/stars/q444222/LookUp?style=for-the-badge&logo=github&color=yellow" />
-  </a>
-  <a href="https://github.com/q444222/LookUp/issues">
-    <img src="https://img.shields.io/github/issues/q444222/LookUp?style=for-the-badge" />
-  </a>
-</p>
+- Source code is licensed under the **MIT License** (see [LICENSE](LICENSE)).
+- Built-in offline English dictionary (`app/src/main/assets/wordnet_en.db`) is derived from **Princeton WordNet 3.0** (Copyright © 2006 Princeton University), distributed under the WordNet 3.0 License.

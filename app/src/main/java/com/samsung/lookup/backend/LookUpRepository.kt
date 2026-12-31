@@ -53,6 +53,12 @@ class LookUpRepository(private val context: Context) {
             }
         }
 
+        // A cached or online hit without definitions must not block the offline dictionary
+        if (baseResult?.hasDictionaryContent != true && detected.code == "en" && config.enableOfflineDefinitions) {
+            val offline = OfflineWordNetDictionary.lookup(context, query)
+            if (offline != null) baseResult = offline.copy(wikiSummary = baseResult?.wikiSummary)
+        }
+
         // Fetch Wikipedia & Translation concurrently only when online lookup is enabled & connected
         val (wiki, translation) = if (isOnline) {
             coroutineScope {
@@ -71,7 +77,7 @@ class LookUpRepository(private val context: Context) {
             (baseResult?.wikiSummary) to null
         }
 
-        val finalResult = (baseResult ?: LookUpResult(
+        var finalResult = (baseResult ?: LookUpResult(
             word = query,
             detectedLanguage = detected.code,
             languageDisplayName = detected.displayName,
@@ -81,6 +87,13 @@ class LookUpRepository(private val context: Context) {
             wikiSummary = wiki ?: baseResult?.wikiSummary,
             translation = translation
         )
+
+        if (!finalResult.hasDictionaryContent && detected.code == "en") {
+            val suggestions = OfflineWordNetDictionary.suggestWords(context, query)
+            if (suggestions.isNotEmpty()) {
+                finalResult = finalResult.copy(suggestions = suggestions)
+            }
+        }
 
         if (finalResult.hasDictionaryContent || finalResult.wikiSummary != null) {
             if (config.enableOfflineDefinitions && !finalResult.isOffline) {

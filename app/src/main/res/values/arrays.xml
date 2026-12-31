@@ -1,16 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string-array name="xposed_scope">
-        <item>com.android.chrome</item>
-        <item>com.sec.android.app.sbrowser</item>
-        <item>com.samsung.android.app.notes</item>
-        <item>com.reddit.frontpage</item>
-        <item>com.whatsapp</item>
-        <item>org.telegram.messenger</item>
-        <item>tw.nekomimi.nekogram</item>
-        <item>com.google.android.apps.messaging</item>
-        <item>com.samsung.android.messaging</item>
-        <item>com.adobe.reader</item>
-        <item>com.amazon.kindle</item>
+        <item>com.android.systemui</item>
     </string-array>
 </resources>

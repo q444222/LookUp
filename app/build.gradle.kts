@@ -11,8 +11,8 @@ android {
         applicationId = "com.samsung.lookup"
         minSdk = 31
         targetSdk = 36
-        versionCode = 105
-        versionName = "1.0.5"
+        versionCode = 114
+        versionName = "1.0.6"
     }
 
     buildTypes {

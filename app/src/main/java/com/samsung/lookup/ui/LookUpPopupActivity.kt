@@ -548,6 +548,9 @@ class LookUpPopupActivity : AppCompatActivity() {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, (config.fontSizeSp - 1).toFloat())
                 setPadding(0, dp(4f).toInt(), 0, 0)
             })
+            if (r.suggestions.isNotEmpty()) {
+                emptyCard.addView(makeWordChipsRow("Did you mean", r.suggestions))
+            }
             contentColumn.addView(emptyCard)
         }
 

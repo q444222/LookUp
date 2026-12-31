@@ -272,6 +272,45 @@ class SettingsActivity : AppCompatActivity() {
             LookUpPrefs.edit(this) { putBoolean("debugLogging", v) }
         })
         diagCard.addView(makeDivider())
+        diagCard.addView(makeClickableRow("Restart SystemUI", "Apply SystemUI hook changes immediately (requires root)") {
+            AlertDialog.Builder(this)
+                .setTitle("Restart SystemUI?")
+                .setMessage("Your screen will briefly flicker while SystemUI restarts.")
+                .setPositiveButton("Restart") { _, _ ->
+                    Thread {
+                        val ok = runCatching {
+                            val p = Runtime.getRuntime().exec(
+                                arrayOf("su", "-c", "pkill -f com.android.systemui || killall com.android.systemui")
+                            )
+                            p.waitFor() == 0
+                        }.getOrDefault(false)
+                        runOnUiThread {
+                            if (!ok) {
+                                Toast.makeText(this, "Root access required to restart SystemUI", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }.start()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        })
+        diagCard.addView(makeDivider())
+        diagCard.addView(makeClickableRow("Restart All Scoped Apps", "Force-stop all apps in Look Up's LSPosed scope (requires root)") {
+            AlertDialog.Builder(this)
+                .setTitle("Restart All Scoped Apps?")
+                .setMessage("All apps currently enabled in Look Up's LSPosed scope will be restarted so hook changes take effect immediately.")
+                .setPositiveButton("Restart All") { _, _ ->
+                    Thread {
+                        val result = restartAllScopedApps()
+                        runOnUiThread {
+                            Toast.makeText(this, result, Toast.LENGTH_LONG).show()
+                        }
+                    }.start()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        })
+        diagCard.addView(makeDivider())
         diagCard.addView(makeClickableRow("Clear Offline Cache", "Remove locally cached definitions") {
             LookUpDatabase(this).clearCache()
             Toast.makeText(this, "Offline cache cleared", Toast.LENGTH_SHORT).show()
@@ -492,6 +531,55 @@ class SettingsActivity : AppCompatActivity() {
     private fun makeDivider(): View = View(this).apply {
         setBackgroundColor(dividerColor)
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f).toInt())
+    }
+
+    private fun restartAllScopedApps(): String {
+        val tmpDb = java.io.File(cacheDir, "lspd_scope_tmp.db")
+        return runCatching {
+            val uid = applicationInfo.uid
+            val copyCmd = "cp /data/adb/lspd/config/modules_config.db '${tmpDb.absolutePath}' && chown $uid:$uid '${tmpDb.absolutePath}' && chmod 600 '${tmpDb.absolutePath}'"
+            val p1 = Runtime.getRuntime().exec(arrayOf("su", "-c", copyCmd))
+            if (p1.waitFor() != 0 || !tmpDb.exists()) {
+                return "Root access required or LSPosed config DB not found"
+            }
+
+            val pkgs = mutableListOf<String>()
+            android.database.sqlite.SQLiteDatabase.openDatabase(
+                tmpDb.absolutePath,
+                null,
+                android.database.sqlite.SQLiteDatabase.OPEN_READONLY
+            ).use { db ->
+                db.rawQuery(
+                    "SELECT DISTINCT app_pkg_name FROM scope WHERE module_pkg_name = ?",
+                    arrayOf(packageName)
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val pkg = c.getString(0)
+                        if (!pkg.isNullOrBlank() && pkg != packageName && pkg != "android") {
+                            pkgs.add(pkg)
+                        }
+                    }
+                }
+            }
+            tmpDb.delete()
+
+            if (pkgs.isEmpty()) {
+                return "No scoped apps enabled for Look Up in LSPosed"
+            }
+
+            val hasSysUi = pkgs.remove("com.android.systemui")
+            val cmds = pkgs.map { "am force-stop '$it'" }.toMutableList()
+            if (hasSysUi) {
+                cmds.add("pkill -f com.android.systemui || killall com.android.systemui")
+            }
+            val p2 = Runtime.getRuntime().exec(arrayOf("su", "-c", cmds.joinToString("; ")))
+            p2.waitFor()
+            val total = pkgs.size + if (hasSysUi) 1 else 0
+            "Restarted $total scoped app(s)"
+        }.getOrElse { e ->
+            runCatching { tmpDb.delete() }
+            "Failed to restart scoped apps: ${e.message}"
+        }
     }
 
     private fun dp(v: Float): Float =
