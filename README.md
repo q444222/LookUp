@@ -2,7 +2,7 @@
   <img src="docs/images/banner.jpg" alt="Look Up for Samsung One UI 9.0" width="100%" />
 </p>
 
-<h1 align="center">Look Up iOS-style Dictionary for Samsung One UI 9.0</h1>
+<h1 align="center">Look Up-iOS-style Dictionary for Samsung One UI 9.0</h1>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Android-17%20(API%2037)-3DDC84?style=for-the-badge&logo=android&logoColor=white" />
